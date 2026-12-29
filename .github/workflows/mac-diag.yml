@@ -47,11 +47,17 @@ jobs:
           build_engine findmiss clang -O2 || true
           if [ -x /tmp/diag/eng_findmiss ]; then
             echo "===== LINUX findmiss stress ====="
-            LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_stress 2>&1 | grep -a "GCMISS\|GCFINDMISS\|FINALIZE\|ok macOS" | head -60
+            rm -f /tmp/lumel_gcprobe.log
+            LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_stress 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
+            echo "--- probe stress:"; head -70 /tmp/lumel_gcprobe.log 2>/dev/null || true
             echo "===== LINUX findmiss thresh4 ====="
-            LUMEL_GC_THRESHOLD_KB=4 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_thresh4 2>&1 | grep -a "GCMISS\|GCFINDMISS\|FINALIZE\|ok macOS" | head -60
+            rm -f /tmp/lumel_gcprobe.log
+            LUMEL_GC_THRESHOLD_KB=4 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_thresh4 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
+            echo "--- probe thresh4:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
             echo "===== LINUX findmiss normal ====="
-            python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_normal 2>&1 | grep -a "GCMISS\|GCFINDMISS\|FINALIZE\|ok macOS" | head -60
+            rm -f /tmp/lumel_gcprobe.log
+            python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_normal 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
+            echo "--- probe normal:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
           fi
           git checkout -- runtime/v2_gc.h
 
@@ -110,9 +116,13 @@ jobs:
               python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_nosweep --install-dir /tmp/diag/run_nosweep 2>&1 | grep -a "GCNOSWEEP\|FINALIZE\|ok macOS" | tail -20
             elif [ "$mode" = "findmiss" ]; then
               echo "===== VARIANT findmiss ====="
-              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss 2>&1 | grep -a "GCMISS\|GCFINDMISS\|FINALIZE\|ok macOS" | head -60
+              rm -f /tmp/lumel_gcprobe.log
+              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
+              echo "--- probe normal:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
               echo "===== VARIANT findmiss stress ====="
-              LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_stress 2>&1 | grep -a "GCMISS\|GCFINDMISS\|FINALIZE\|ok macOS" | head -60
+              rm -f /tmp/lumel_gcprobe.log
+              LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_stress 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
+              echo "--- probe stress:"; head -70 /tmp/lumel_gcprobe.log 2>/dev/null || true
             else
               if [ -x "/tmp/diag/eng_$mode" ]; then run_test "$mode"; fi
             fi
