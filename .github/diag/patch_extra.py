@@ -74,5 +74,9 @@ patch("runtime/runtime_core.h", [
         "key.s, i >= 0, rec.rec->len,",
         "key.s, i >= 0, gser_of(rec.rec), rec.rec->len,",
     ),
+    (
+        "    gcl(\"BT url_decode in=%.24s out=%.24s\\n\", sv.s, out);\n    { LmValue r = lm_text(out); free(out); return r; }\n",
+        "    { LmValue r = lm_text(out); gcl(\"BT url_decode in=%.24s out=%.24s ser=%llu\\n\", sv.s, out, gser_of(r.s)); free(out); return r; }\n",
+    ),
 ])
 print("extra patched")
