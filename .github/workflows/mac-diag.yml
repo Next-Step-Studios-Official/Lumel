@@ -15,8 +15,8 @@ jobs:
         run: |
           set -u
           ROOT="$PWD"
-          sh tools/build_v2.sh || exit 1
           mkdir -p /tmp/diag
+          sh tools/build_v2.sh > /tmp/diag/build_v2.log 2>&1 || { tail -20 /tmp/diag/build_v2.log; exit 1; }
           cc --version | head -1
           (clang --version 2>/dev/null | head -1) || echo "no clang"
           build_engine() {
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-14, macos-26]
+        runner: [macos-15, macos-26]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -54,9 +54,9 @@ jobs:
         run: |
           set -u
           ROOT="$PWD"
-          sh tools/build_v2.sh || exit 1
-          uname -m; cc --version | head -1
           mkdir -p /tmp/diag
+          sh tools/build_v2.sh > /tmp/diag/build_v2.log 2>&1 || { tail -20 /tmp/diag/build_v2.log; exit 1; }
+          uname -m; cc --version | head -1
           run_test() {
             name="$1"
             echo "===== VARIANT $name ====="
@@ -87,7 +87,7 @@ jobs:
           for mode in fullstack nosweep log; do
             git checkout -- runtime/v2_gc.h
             python3 .github/diag/gcprobe.py "$mode" || exit 1
-            sh tools/build_v2.sh || exit 1
+            sh tools/build_v2.sh > /tmp/diag/build_v2_$mode.log 2>&1 || { tail -20 /tmp/diag/build_v2_$mode.log; exit 1; }
             build_engine "$mode"
             if [ "$mode" = "log" ]; then
               echo "===== VARIANT log ====="
