@@ -1,4 +1,4 @@
-name: mac-arm64-finalize-diag
+name: gc-diag
 
 on:
   workflow_dispatch:
@@ -7,8 +7,47 @@ permissions:
   contents: read
 
 jobs:
-  diag:
-    runs-on: macos-15
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux arm64 engine variants
+        run: |
+          set -u
+          ROOT="$PWD"
+          sh tools/build_v2.sh || exit 1
+          mkdir -p /tmp/diag
+          cc --version | head -1
+          (clang --version 2>/dev/null | head -1) || echo "no clang"
+          build_engine() {
+            name="$1"; cc="$2"; flags="$3"
+            printf '#!/bin/sh\nexec %s "$@" %s\n' "$cc" "$flags" > "/tmp/diag/cc_$name.sh"
+            chmod +x "/tmp/diag/cc_$name.sh"
+            (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_$name.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$name") > "/tmp/diag/build_$name.log" 2>&1 || { echo "build $name FAILED"; tail -5 "/tmp/diag/build_$name.log"; return 1; }
+          }
+          run_one() {
+            name="$1"; label="$2"; shift 2
+            echo "===== LINUX $label ====="
+            env "$@" python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_${name}_${label}" 2>&1 | tail -4
+            for f in .zshrc .bash_profile .profile; do
+              p="/tmp/diag/run_${name}_${label}/fake/home/$f"
+              if [ -f "$p" ]; then echo "--- ${name}_${label} $f: $(od -c "$p" | head -3 | tr '\n' ' ')"; fi
+            done
+          }
+          for spec in "clangO2:clang:-O2" "clangO0:clang:-O0" "clangO1:clang:-O1" "gccO2:gcc:-O2"; do
+            name="${spec%%:*}"; rest="${spec#*:}"; cc="${rest%%:*}"; flags="${rest#*:}"
+            build_engine "$name" "$cc" "$flags" || continue
+            run_one "$name" normal
+            run_one "$name" stress LUMEL_GC_STRESS=1
+            run_one "$name" thresh4 LUMEL_GC_THRESHOLD_KB=4
+          done
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-14, macos-26]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Build and test engine variants
@@ -16,21 +55,22 @@ jobs:
           set -u
           ROOT="$PWD"
           sh tools/build_v2.sh || exit 1
+          uname -m; cc --version | head -1
           mkdir -p /tmp/diag
           run_test() {
             name="$1"
             echo "===== VARIANT $name ====="
-            python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_$name" 2>&1 | tail -5
+            python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_$name" 2>&1 | tail -4
             for f in .zshrc .bash_profile .profile; do
               p="/tmp/diag/run_$name/fake/home/$f"
-              if [ -f "$p" ]; then echo "--- $name $f: $(od -c "$p" | head -2 | tr '\n' ' ')"; fi
+              if [ -f "$p" ]; then echo "--- $name $f: $(od -c "$p" | head -3 | tr '\n' ' ')"; fi
             done
           }
           build_engine() {
             name="$1"
-            (cd learn && LUMEL_ROOT="$ROOT" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$name")
+            (cd learn && LUMEL_ROOT="$ROOT" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$name") > "/tmp/diag/build_$name.log" 2>&1 || { echo "build $name FAILED"; tail -5 "/tmp/diag/build_$name.log"; }
           }
-          build_engine O2 || echo "build O2 failed"
+          build_engine O2
           if [ -x /tmp/diag/eng_O2 ]; then run_test O2; fi
           for v in O0 O1 noinline nofp; do
             case "$v" in
@@ -41,19 +81,24 @@ jobs:
             esac
             printf '#!/bin/sh\nexec cc "$@" %s\n' "$flags" > "/tmp/diag/cc_$v.sh"
             chmod +x "/tmp/diag/cc_$v.sh"
-            (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_$v.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$v") || echo "build $v failed"
+            (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_$v.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$v") > "/tmp/diag/build_$v.log" 2>&1 || echo "build $v failed"
             if [ -x "/tmp/diag/eng_$v" ]; then run_test "$v"; fi
           done
-          for mode in fullstack log; do
+          for mode in fullstack nosweep log; do
             git checkout -- runtime/v2_gc.h
             python3 .github/diag/gcprobe.py "$mode" || exit 1
             sh tools/build_v2.sh || exit 1
-            build_engine "$mode" || echo "build $mode failed"
+            build_engine "$mode"
             if [ "$mode" = "log" ]; then
               echo "===== VARIANT log ====="
-              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_log --install-dir /tmp/diag/run_log 2>&1 | grep -a "GCLOG\|FINALIZE\|ok macOS" | tail -100
+              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_log --install-dir /tmp/diag/run_log 2>&1 | grep -a "GCLOG\|GCSWEEP\|FINALIZE\|ok macOS" | tail -120
               p="/tmp/diag/run_log/fake/home/.profile"
-              if [ -f "$p" ]; then echo "--- log .profile: $(od -c "$p" | head -2 | tr '\n' ' ')"; fi
+              if [ -f "$p" ]; then echo "--- log .profile: $(od -c "$p" | head -3 | tr '\n' ' ')"; fi
+            elif [ "$mode" = "nosweep" ]; then
+              echo "===== VARIANT nosweep ====="
+              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_nosweep --install-dir /tmp/diag/run_nosweep 2>&1 | grep -a "GCNOSWEEP\|FINALIZE\|ok macOS" | tail -20
+              p="/tmp/diag/run_nosweep/fake/home/.profile"
+              if [ -f "$p" ]; then echo "--- nosweep .profile: $(od -c "$p" | head -3 | tr '\n' ' ')"; fi
             else
               if [ -x "/tmp/diag/eng_$mode" ]; then run_test "$mode"; fi
             fi
