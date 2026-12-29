@@ -33,7 +33,7 @@ static void gcl(const char* fmt, ...) {
     const char* path;
     FILE* f;
     va_list ap;
-    if (n >= 800) return;
+    if (n >= 1200) return;
     n++;
     path = getenv("LUMEL_GC_PROBE_FILE");
     if (!path || !path[0]) path = "/tmp/lumel_gcprobe.log";
@@ -141,14 +141,35 @@ static LmValue lm_bi_min(''',
 }
 ''',
         r'''    i = lm_rec_find(rec.rec, key.s);
-    gcl("BT get key=%.16s found=%d rlen=%d\n", key.s, i >= 0, rec.rec->len);
+    gcl("BT get key=%.16s found=%d rlen=%d k0=%.14s k1=%.14s k2=%.14s\n", key.s, i >= 0, rec.rec->len, (rec.rec->len > 0 && rec.rec->keys && rec.rec->keys[0]) ? rec.rec->keys[0] : "-", (rec.rec->len > 1 && rec.rec->keys && rec.rec->keys[1]) ? rec.rec->keys[1] : "-", (rec.rec->len > 2 && rec.rec->keys && rec.rec->keys[2]) ? rec.rec->keys[2] : "-");
     return i >= 0 ? rec.rec->vals[i] : dflt;
 }
+''',
+    ),
+    (
+        r'''    if (rec.kind != 6 || key.kind != 4) lm_die("put needs a record, a key text, and a value.");
+    i = lm_rec_find(rec.rec, key.s);
+''',
+        r'''    if (rec.kind != 6 || key.kind != 4) lm_die("put needs a record, a key text, and a value.");
+    gcl("BT biput key=%.16s rlen=%d\n", key.s, rec.rec->len);
+    i = lm_rec_find(rec.rec, key.s);
 ''',
     ),
 ])
 
 patch("runtime/v2_c.h", [
+    (
+        r'''    r = rec.rec;
+    i = lm2_rec_find_c(r, key);
+    if (i >= 0) { r->vals[i] = val; return rec; }
+''',
+        r'''    r = rec.rec;
+    gcl("BT putkey key=%.16s r=%p len=%d cap=%d kcap=%d inl=%d k0=%.14s k1=%.14s k2=%.14s\n", key, (void*)r, r->len, r->cap, r->kcap, r->inline_vals, (r->len > 0 && r->keys && r->keys[0]) ? r->keys[0] : "-", (r->len > 1 && r->keys && r->keys[1]) ? r->keys[1] : "-", (r->len > 2 && r->keys && r->keys[2]) ? r->keys[2] : "-");
+    i = lm2_rec_find_c(r, key);
+    gcl("BT putfind i=%d\n", i);
+    if (i >= 0) { r->vals[i] = val; return rec; }
+''',
+    ),
     (
         r'''    r->keys[r->len] = key;
     r->vals[r->len] = val;
@@ -159,9 +180,27 @@ patch("runtime/v2_c.h", [
         r'''    r->keys[r->len] = key;
     r->vals[r->len] = val;
     r->len++;
-    gcl("BT put key=%.16s vkind=%d val=%.16s\n", key, val.kind, (val.kind == 4 && val.s) ? val.s : "");
+    gcl("BT put done key=%.16s r=%p len=%d keys=%p vals=%p\n", key, (void*)r, r->len, (void*)r->keys, (void*)r->vals);
     return rec;
 }
+''',
+    ),
+])
+
+patch("runtime/v2_e.h", [
+    (
+        r'''    if (!strcmp(name, "put")) {
+        lm2_want(name, argc, 3, 3);
+        if (LM2_A(0).kind == 6 && LM2_A(1).kind == 4) return lm2_rec_put_text(LM2_A(0), LM2_A(1), LM2_A(2));
+        return lm_bi_put(LM2_A(0), LM2_A(1), LM2_A(2));
+    }
+''',
+        r'''    if (!strcmp(name, "put")) {
+        lm2_want(name, argc, 3, 3);
+        gcl("BT builtin put k0=%d k1=%d k2=%d\n", LM2_A(0).kind, LM2_A(1).kind, LM2_A(2).kind);
+        if (LM2_A(0).kind == 6 && LM2_A(1).kind == 4) return lm2_rec_put_text(LM2_A(0), LM2_A(1), LM2_A(2));
+        return lm_bi_put(LM2_A(0), LM2_A(1), LM2_A(2));
+    }
 ''',
     ),
 ])
