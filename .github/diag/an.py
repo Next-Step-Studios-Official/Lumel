@@ -2,39 +2,38 @@ import re
 import sys
 
 lines = open(sys.argv[1], errors='replace').read().splitlines()
-gcw = {}
+gcw = []
 for i, l in enumerate(lines):
-    m = re.match(r'GCW ptr=(0x[0-9a-f]+) size=(\d+)', l)
-    if m and m.group(1) not in gcw:
-        gcw[m.group(1)] = (i, int(m.group(2)))
-print('lines=%d gcw=%d' % (len(lines), len(gcw)))
+    m = re.match(r'GCW ser=(\d+) ptr=(0x[0-9a-f]+) size=(\d+)', l)
+    if m:
+        gcw.append((i, int(m.group(1)), m.group(2), int(m.group(3))))
+
+
+def swept(ser, after):
+    return [g[0] for g in gcw if g[1] == ser and g[0] > after]
+
+
+print('lines=%d gcw_lines=%d' % (len(lines), len(gcw)))
 for i, l in enumerate(lines):
-    m = re.match(r'BT (putkey|put done|builtin put) (\S+)(.*)', l)
-    if not m:
+    if not l.startswith('BT '):
         continue
-    kind = m.group(1)
-    if kind == 'builtin put':
-        print(i, l[3:60])
-        continue
-    key = m.group(2)
-    pairs = re.findall(r'(kp|r|keys|vals)=(0x[0-9a-f]+)', m.group(3))
-    out = []
-    for name, a in pairs:
-        if a in gcw:
-            out.append('%s=%s SWEPT@%d' % (name, a[-6:], gcw[a][0]))
-        else:
-            out.append('%s=%s kept' % (name, a[-6:]))
-    print(i, kind, key, ' '.join(out))
-print('--- BT last 10')
-for l in [x for x in lines if x.startswith('BT ')][-10:]:
-    print(l[:140])
-start = next((i for i, l in enumerate(lines) if 'POST|/setup/options' in l), None)
-print('--- option req at', start)
-if start is not None:
-    n = 0
-    for i in range(start, len(lines)):
-        if lines[i].startswith('GCW '):
-            print(i, lines[i])
-            n += 1
-            if n >= 70:
-                break
+    if 'putkey' in l or 'put done' in l or l.startswith('BT get'):
+        parts = re.findall(r'(\w+)=(\S+)', l)
+        out = []
+        for k, v in parts:
+            if k in ('kp', 'r', 'keys', 'vals') and re.match(r'^0x', v):
+                out.append('%s=%s' % (k, v[-6:]))
+            elif k in ('ks', 'rs', 'kss', 'vss') and v.isdigit():
+                s = int(v)
+                if s:
+                    sw = swept(s, i)
+                    out.append('%s:%d->%s' % (k, s, sw[:6] if sw else 'live'))
+                else:
+                    out.append('%s:0' % k)
+            elif k in ('key', 'found', 'rlen', 'len', 'i', 'k0', 'k1', 'k2'):
+                out.append('%s=%s' % (k, v))
+        print(i, ' '.join(out))
+print('--- GCW from 200:')
+for g in gcw:
+    if g[0] >= 200:
+        print(g[0], 'ser', g[1], g[2][-6:], 'size', g[3])
