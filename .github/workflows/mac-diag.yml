@@ -11,36 +11,25 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: GC experiments
+      - name: GC watch
         run: |
           set -u
           ROOT="$PWD"
           mkdir -p /tmp/diag
+          python3 .github/diag/gcwatch.py || exit 1
           sh tools/build_v2.sh > /tmp/diag/b.log 2>&1 || { tail -20 /tmp/diag/b.log; exit 1; }
-          clang --version | head -1
-          build_engine() {
-            name="$1"; cc="$2"; flags="$3"
-            printf '#!/bin/sh\nexec %s "$@" %s\n' "$cc" "$flags" > "/tmp/diag/cc_$name.sh"
-            chmod +x "/tmp/diag/cc_$name.sh"
-            (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_$name.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$name") > "/tmp/diag/build_$name.log" 2>&1 || { echo "build $name FAILED"; tail -5 "/tmp/diag/build_$name.log"; return 1; }
-          }
-          t() {
-            name="$1"; label="$2"
-            echo "===== $name $label ====="
-            env $3 python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_${name}_${label}" 2>&1 | grep -a "FINALIZE\|ok macOS" | head -3
-          }
-          build_engine o2 clang -O2 && { t o2 stress LUMEL_GC_STRESS=1; t o2 normal ""; }
-          echo "===== page dump O2 stress ====="
-          LUMEL_GC_STRESS=1 python3 .github/diag/page_diag.py /tmp/diag/pd_o2 /tmp/diag/eng_o2 2>&1 | head -40
-          build_engine sib clang "-O2 -fno-optimize-sibling-calls" && t sib stress LUMEL_GC_STRESS=1
-          build_engine alias clang "-O2 -fno-strict-aliasing" && t alias stress LUMEL_GC_STRESS=1
-          build_engine o1 clang -O1 && { t o1 stress LUMEL_GC_STRESS=1; echo "===== page dump O1 stress ====="; LUMEL_GC_STRESS=1 python3 .github/diag/page_diag.py /tmp/diag/pd_o1 /tmp/diag/eng_o1 2>&1 | head -40; }
-          for mode in nosweep fullstack; do
-            git checkout -- runtime/v2_gc.h
-            python3 .github/diag/gcx.py "$mode" || exit 1
-            sh tools/build_v2.sh > "/tmp/diag/b_$mode.log" 2>&1 || { tail -20 "/tmp/diag/b_$mode.log"; exit 1; }
-            build_engine "$mode" clang -O2 || continue
-            t "$mode" stress LUMEL_GC_STRESS=1
-            t "$mode" normal ""
-          done
+          printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.c) cp "$a" /tmp/diag/engine_o2.c;; esac; done\nexec clang "$@" -O2\n' > /tmp/diag/cc_o2.sh
+          chmod +x /tmp/diag/cc_o2.sh
+          (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_o2.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o /tmp/diag/eng_o2) > /tmp/diag/bo2.log 2>&1 || { tail -5 /tmp/diag/bo2.log; exit 1; }
+          rm -f /tmp/lumel_gcprobe.log
+          LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_o2 --install-dir /tmp/diag/run_o2 2>&1 | grep -a "FINALIZE\|ok macOS" | head -3
+          echo "--- probe log lines: $(wc -l < /tmp/lumel_gcprobe.log 2>/dev/null || echo 0)"
+          echo "--- probe head:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
+          echo "--- probe miss lines:"; grep -a "GCMISS" /tmp/lumel_gcprobe.log 2>/dev/null | head -30 || true
+          echo "--- probe tail:"; tail -90 /tmp/lumel_gcprobe.log 2>/dev/null || true
+          clang -O2 -S /tmp/diag/engine_o2.c -o /tmp/diag/engine_o2.s 2>/dev/null || echo "asm failed"
+          echo "--- asm prologue:"
+          awk '/^fn_handle_setup_post:/{f=1} f{print} f&&/^\.Lfunc_end/{exit}' /tmp/diag/engine_o2.s | head -30
+          echo "--- asm around fn_parse_form call:"
+          awk '/^fn_handle_setup_post:/{f=1} f{print} f&&/^\.Lfunc_end/{exit}' /tmp/diag/engine_o2.s | grep -n "fn_parse_form" -B 40 -A 14 | head -75
           git checkout -- runtime/v2_gc.h
