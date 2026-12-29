@@ -11,120 +11,36 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: Linux arm64 engine variants
+      - name: GC experiments
         run: |
           set -u
           ROOT="$PWD"
           mkdir -p /tmp/diag
-          sh tools/build_v2.sh > /tmp/diag/build_v2.log 2>&1 || { tail -20 /tmp/diag/build_v2.log; exit 1; }
-          cc --version | head -1
-          (clang --version 2>/dev/null | head -1) || echo "no clang"
+          sh tools/build_v2.sh > /tmp/diag/b.log 2>&1 || { tail -20 /tmp/diag/b.log; exit 1; }
+          clang --version | head -1
           build_engine() {
             name="$1"; cc="$2"; flags="$3"
             printf '#!/bin/sh\nexec %s "$@" %s\n' "$cc" "$flags" > "/tmp/diag/cc_$name.sh"
             chmod +x "/tmp/diag/cc_$name.sh"
             (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_$name.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$name") > "/tmp/diag/build_$name.log" 2>&1 || { echo "build $name FAILED"; tail -5 "/tmp/diag/build_$name.log"; return 1; }
           }
-          run_one() {
-            name="$1"; label="$2"; shift 2
-            echo "===== LINUX $label ====="
-            env "$@" python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_${name}_${label}" 2>&1 | tail -3
-            if [ "$label" = "stress" ] || [ "$label" = "normal" ]; then
-              p="/tmp/diag/run_${name}_${label}/fake/home/.profile"
-              if [ -f "$p" ]; then echo "--- ${name}_${label} .profile: $(od -c "$p" | head -2 | tr '\n' ' ')"; fi
-            fi
+          t() {
+            name="$1"; label="$2"
+            echo "===== $name $label ====="
+            env $3 python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_${name}_${label}" 2>&1 | grep -a "FINALIZE\|ok macOS" | head -3
           }
-          for spec in "clangO2:clang:-O2" "clangO0:clang:-O0" "clangO1:clang:-O1" "gccO2:gcc:-O2" "clangnofp:clang:-O2 -fno-omit-frame-pointer" "clangnoinline:clang:-O2 -fno-inline"; do
-            name="${spec%%:*}"; rest="${spec#*:}"; cc="${rest%%:*}"; flags="${rest#*:}"
-            build_engine "$name" "$cc" "$flags" || continue
-            run_one "$name" normal
-            run_one "$name" stress LUMEL_GC_STRESS=1
-            run_one "$name" thresh4 LUMEL_GC_THRESHOLD_KB=4
-          done
-          git checkout -- runtime/v2_gc.h
-          python3 .github/diag/gcprobe2.py || exit 1
-          sh tools/build_v2.sh > /tmp/diag/build_v2_fm.log 2>&1 || { tail -20 /tmp/diag/build_v2_fm.log; exit 1; }
-          build_engine findmiss clang -O2 || true
-          if [ -x /tmp/diag/eng_findmiss ]; then
-            echo "===== LINUX findmiss stress ====="
-            rm -f /tmp/lumel_gcprobe.log
-            LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_stress 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
-            echo "--- probe stress:"; head -70 /tmp/lumel_gcprobe.log 2>/dev/null || true
-            echo "===== LINUX findmiss thresh4 ====="
-            rm -f /tmp/lumel_gcprobe.log
-            LUMEL_GC_THRESHOLD_KB=4 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_thresh4 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
-            echo "--- probe thresh4:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
-            echo "===== LINUX findmiss normal ====="
-            rm -f /tmp/lumel_gcprobe.log
-            python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_normal 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
-            echo "--- probe normal:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
-          fi
-          git checkout -- runtime/v2_gc.h
-
-  mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-26]
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and test engine variants
-        run: |
-          set -u
-          ROOT="$PWD"
-          mkdir -p /tmp/diag
-          sh tools/build_v2.sh > /tmp/diag/build_v2.log 2>&1 || { tail -20 /tmp/diag/build_v2.log; exit 1; }
-          uname -m; cc --version | head -1
-          run_test() {
-            name="$1"
-            echo "===== VARIANT $name ====="
-            python3 learn/tools/test_finalize_mac.py --engine "/tmp/diag/eng_$name" --install-dir "/tmp/diag/run_$name" 2>&1 | tail -3
-            for f in .zshrc .bash_profile .profile; do
-              p="/tmp/diag/run_$name/fake/home/$f"
-              if [ -f "$p" ]; then echo "--- $name $f: $(od -c "$p" | head -3 | tr '\n' ' ')"; fi
-            done
-          }
-          build_engine() {
-            name="$1"
-            (cd learn && LUMEL_ROOT="$ROOT" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$name") > "/tmp/diag/build_$name.log" 2>&1 || { echo "build $name FAILED"; tail -5 "/tmp/diag/build_$name.log"; }
-          }
-          build_engine O2
-          if [ -x /tmp/diag/eng_O2 ]; then run_test O2; fi
-          for v in O0 O1 noinline nofp; do
-            case "$v" in
-              O0) flags="-O0" ;;
-              O1) flags="-O1" ;;
-              noinline) flags="-O2 -fno-inline" ;;
-              nofp) flags="-O2 -fno-omit-frame-pointer" ;;
-            esac
-            printf '#!/bin/sh\nexec cc "$@" %s\n' "$flags" > "/tmp/diag/cc_$v.sh"
-            chmod +x "/tmp/diag/cc_$v.sh"
-            (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_$v.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o "/tmp/diag/eng_$v") > "/tmp/diag/build_$v.log" 2>&1 || echo "build $v failed"
-            if [ -x "/tmp/diag/eng_$v" ]; then run_test "$v"; fi
-          done
-          for mode in fullstack nosweep log findmiss; do
+          build_engine o2 clang -O2 && { t o2 stress LUMEL_GC_STRESS=1; t o2 normal ""; }
+          echo "===== page dump O2 stress ====="
+          LUMEL_GC_STRESS=1 python3 .github/diag/page_diag.py /tmp/diag/pd_o2 /tmp/diag/eng_o2 2>&1 | head -40
+          build_engine sib clang "-O2 -fno-optimize-sibling-calls" && t sib stress LUMEL_GC_STRESS=1
+          build_engine alias clang "-O2 -fno-strict-aliasing" && t alias stress LUMEL_GC_STRESS=1
+          build_engine o1 clang -O1 && { t o1 stress LUMEL_GC_STRESS=1; echo "===== page dump O1 stress ====="; LUMEL_GC_STRESS=1 python3 .github/diag/page_diag.py /tmp/diag/pd_o1 /tmp/diag/eng_o1 2>&1 | head -40; }
+          for mode in nosweep fullstack; do
             git checkout -- runtime/v2_gc.h
-            if [ "$mode" = "findmiss" ]; then python3 .github/diag/gcprobe2.py || exit 1; else python3 .github/diag/gcprobe.py "$mode" || exit 1; fi
-            sh tools/build_v2.sh > /tmp/diag/build_v2_$mode.log 2>&1 || { tail -20 /tmp/diag/build_v2_$mode.log; exit 1; }
-            build_engine "$mode"
-            if [ "$mode" = "log" ]; then
-              echo "===== VARIANT log ====="
-              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_log --install-dir /tmp/diag/run_log 2>&1 | grep -a "GCLOG\|GCSWEEP\|FINALIZE\|ok macOS" | tail -80
-            elif [ "$mode" = "nosweep" ]; then
-              echo "===== VARIANT nosweep ====="
-              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_nosweep --install-dir /tmp/diag/run_nosweep 2>&1 | grep -a "GCNOSWEEP\|FINALIZE\|ok macOS" | tail -20
-            elif [ "$mode" = "findmiss" ]; then
-              echo "===== VARIANT findmiss ====="
-              rm -f /tmp/lumel_gcprobe.log
-              python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
-              echo "--- probe normal:"; head -40 /tmp/lumel_gcprobe.log 2>/dev/null || true
-              echo "===== VARIANT findmiss stress ====="
-              rm -f /tmp/lumel_gcprobe.log
-              LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_findmiss --install-dir /tmp/diag/run_findmiss_stress 2>&1 | grep -a "FINALIZE\|ok macOS" | head -5
-              echo "--- probe stress:"; head -70 /tmp/lumel_gcprobe.log 2>/dev/null || true
-            else
-              if [ -x "/tmp/diag/eng_$mode" ]; then run_test "$mode"; fi
-            fi
+            python3 .github/diag/gcx.py "$mode" || exit 1
+            sh tools/build_v2.sh > "/tmp/diag/b_$mode.log" 2>&1 || { tail -20 "/tmp/diag/b_$mode.log"; exit 1; }
+            build_engine "$mode" clang -O2 || continue
+            t "$mode" stress LUMEL_GC_STRESS=1
+            t "$mode" normal ""
           done
           git checkout -- runtime/v2_gc.h
