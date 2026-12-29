@@ -48,11 +48,11 @@ patch("runtime/v2_gc.h", [
 
 patch("runtime/v2_c.h", [
     (
-        "kp=%p r=%p len=%d",
-        "kp=%p ks=%llu r=%p rs=%llu len=%d",
+        "BT putkey key=%.16s r=%p len=%d",
+        "BT putkey key=%.16s kp=%p ks=%llu r=%p rs=%llu len=%d",
     ),
     (
-        "key, (void*)key, (void*)r, r->len, r->cap",
+        "key, (void*)r, r->len, r->cap",
         "key, (void*)key, gser_of(key), (void*)r, gser_of(r), r->len, r->cap",
     ),
     (
