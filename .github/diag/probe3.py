@@ -23,27 +23,27 @@ HELPERS = r'''static void p3_log(const char* fmt, ...) {
     fclose(f);
 }
 static unsigned long long lm2_gc_ser = 0;
+static int p4_vma(uintptr_t p, uintptr_t* out_lo, uintptr_t* out_hi) {
+    FILE* f = fopen("/proc/self/maps", "r");
+    char line[512];
+    int ok = 0;
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long long a = 0, b = 0;
+        if (sscanf(line, "%llx-%llx", &a, &b) == 2) {
+            if (p >= (uintptr_t)a && p < (uintptr_t)b) { *out_lo = (uintptr_t)a; *out_hi = (uintptr_t)b; ok = 1; break; }
+        }
+    }
+    fclose(f);
+    return ok;
+}
 '''
 
 PROBE = r'''    {
         static int p3_count = 0;
-        static int p3_list = 0;
         static int p3_sweep = 0;
         Lm2GcHdr* c3;
         p3_sweep++;
-        for (c3 = lm2_gc_list; c3; c3 = c3->next) {
-            if (c3->mark) continue;
-            if (c3->size >= 2 && c3->size <= 12 && p3_list < 80) {
-                char* up = (char*)c3 + sizeof(Lm2GcHdr); size_t uz; int uok = 1; char uv[16];
-                if (up[c3->size - 1] != 0) continue;
-                for (uz = 0; uz + 1 < c3->size; uz++) { unsigned char uc = (unsigned char)up[uz]; if (uc < 32 || uc > 126) { uok = 0; break; } }
-                if (!uok) continue;
-                for (uz = 0; uz < 12 && uz + 1 < c3->size; uz++) uv[uz] = up[uz];
-                uv[uz] = 0;
-                p3_log("P3U sweep=%d ser=%llu size=%zu txt=%s\n", p3_sweep, c3->gser, c3->size, uv);
-                p3_list++;
-            }
-        }
         for (c3 = lm2_gc_list; c3 && p3_count < 4; c3 = c3->next) {
             char* pp;
             if (c3->mark) continue;
@@ -53,12 +53,30 @@ PROBE = r'''    {
             p3_count++;
             {
                 uintptr_t target = (uintptr_t)pp;
-                uintptr_t q; int freg = -1, fstk = -1, flow = -1, fglob = -1, fheap = -1; unsigned long long fhser = 0; int fhmark = 0;
+                uintptr_t q, svlo = 0, svhi = 0;
+                int freg = -1, fstk = -1, flow = -1, fglob = -1, fheap = -1, fabove = -1, fbelow = -1, nrh = 0;
                 size_t ri3, zr;
-                for (zr = 0; zr + 8 <= sizeof(regs); zr++) { uintptr_t w; memcpy(&w, (char*)&regs + zr, 8); if (w == target) { freg = (int)zr; break; } }
+                unsigned long long fhser = 0; int fhmark = 0;
+                p4_vma((uintptr_t)here, &svlo, &svhi);
+                for (zr = 0; zr + 8 <= sizeof(regs); zr += 8) {
+                    uintptr_t w; Lm2GcHdr* rh;
+                    memcpy(&w, (char*)&regs + zr, 8);
+                    if (w == target && freg < 0) freg = (int)zr;
+                    rh = lm2_gc_find_range(ranges, n, w);
+                    if (rh) {
+                        if (nrh < 6) p3_log("P3 RH off=%zu ser=%llu size=%zu mark=%d\n", zr, rh->gser, rh->size, (int)rh->mark);
+                        nrh++;
+                    }
+                }
                 for (q = ((uintptr_t)here + 7) & ~(uintptr_t)7; q + 8 <= lm2_gc_stack_hi; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { fstk = (int)(q - (uintptr_t)here); break; } }
                 if (lm2_gc_stack_lo && lm2_gc_stack_lo < (uintptr_t)here) {
                     for (q = (lm2_gc_stack_lo + 7) & ~(uintptr_t)7; q + 8 <= (uintptr_t)here; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { flow = (int)((uintptr_t)here - q); break; } }
+                }
+                if (svlo && svlo < lm2_gc_stack_lo) {
+                    for (q = (svlo + 7) & ~(uintptr_t)7; q + 8 <= lm2_gc_stack_lo; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { fbelow = (int)(lm2_gc_stack_lo - q); break; } }
+                }
+                if (svhi > lm2_gc_stack_hi) {
+                    for (q = (lm2_gc_stack_hi + 7) & ~(uintptr_t)7; q + 8 <= svhi; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { fabove = (int)(q - lm2_gc_stack_hi); break; } }
                 }
                 for (ri3 = 0; ri3 < lm2_gc_nroots; ri3++) {
                     uintptr_t rs = (uintptr_t)lm2_gc_roots[ri3].start, re = rs + lm2_gc_roots[ri3].bytes;
@@ -70,7 +88,7 @@ PROBE = r'''    {
                     if (h3 == c3) continue;
                     for (zz = 0; zz + 8 <= h3->size; zz++) { uintptr_t w; memcpy(&w, hp + zz, 8); if (w == target) { fheap = (int)zz; fhser = h3->gser; fhmark = (int)h3->mark; break; } }
                 } }
-                p3_log("P3 ACCEPT sweep=%d ser=%llu here=%p lo=%p hi=%p regs=%d stk=%d lowstk=%d glob=%d heap=%d hser=%llu hmark=%d\n", p3_sweep, c3->gser, (void*)here, (void*)lm2_gc_stack_lo, (void*)lm2_gc_stack_hi, freg, fstk, flow, fglob, fheap, fhser, fhmark);
+                p3_log("P3 ACCEPT sweep=%d ser=%llu here=%p lo=%p hi=%p svlo=%p svhi=%p regs=%d stk=%d lowstk=%d below=%d above=%d glob=%d heap=%d hser=%llu hmark=%d nrh=%d\n", p3_sweep, c3->gser, (void*)here, (void*)lm2_gc_stack_lo, (void*)lm2_gc_stack_hi, (void*)svlo, (void*)svhi, freg, fstk, flow, fbelow, fabove, fglob, fheap, fhser, fhmark, nrh);
             }
         }
     }
