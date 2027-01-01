@@ -11,18 +11,19 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - name: GC trace
+      - name: GC probe
         run: |
           set -u
           ROOT="$PWD"
           mkdir -p /tmp/diag
-          python3 .github/diag/gctrace.py || exit 1
-          python3 .github/diag/patch_extra.py || exit 1
+          python3 .github/diag/probe3.py || exit 1
           sh tools/build_v2.sh > /tmp/diag/b.log 2>&1 || { tail -20 /tmp/diag/b.log; exit 1; }
           printf '#!/bin/sh\nexec clang "$@" -O2\n' > /tmp/diag/cc_o2.sh
           chmod +x /tmp/diag/cc_o2.sh
           (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_o2.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o /tmp/diag/eng_o2) > /tmp/diag/bo2.log 2>&1 || { tail -5 /tmp/diag/bo2.log; exit 1; }
           rm -f /tmp/lumel_gcprobe.log
           LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_o2 --install-dir /tmp/diag/run_o2 2>&1 | grep -a "FINALIZE\|ok macOS" | head -3
-          python3 .github/diag/an.py /tmp/lumel_gcprobe.log || true
-          git checkout -- runtime/v2_gc.h runtime/runtime_core.h runtime/v2_c.h runtime/v2_e.h
+          echo "--- P3:"
+          grep -a "^P3 " /tmp/lumel_gcprobe.log | head -20 || true
+          echo "--- done"
+          git checkout -- runtime/v2_gc.h
