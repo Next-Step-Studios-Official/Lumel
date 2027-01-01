@@ -28,27 +28,28 @@ static unsigned long long lm2_gc_ser = 0;
 PROBE = r'''    {
         static int p3_count = 0;
         static int p3_list = 0;
+        static int p3_sweep = 0;
         Lm2GcHdr* c3;
+        p3_sweep++;
         for (c3 = lm2_gc_list; c3; c3 = c3->next) {
             if (c3->mark) continue;
-            if (p3_list < 90) {
-                char* up = (char*)c3 + sizeof(Lm2GcHdr); size_t uz; char uv[20];
-                for (uz = 0; uz < 16 && uz < c3->size; uz++) { unsigned char uc = (unsigned char)up[uz]; uv[uz] = (uc >= 32 && uc < 127) ? (char)uc : '.'; }
+            if (c3->size >= 2 && c3->size <= 12 && p3_list < 80) {
+                char* up = (char*)c3 + sizeof(Lm2GcHdr); size_t uz; int uok = 1; char uv[16];
+                if (up[c3->size - 1] != 0) continue;
+                for (uz = 0; uz + 1 < c3->size; uz++) { unsigned char uc = (unsigned char)up[uz]; if (uc < 32 || uc > 126) { uok = 0; break; } }
+                if (!uok) continue;
+                for (uz = 0; uz < 12 && uz + 1 < c3->size; uz++) uv[uz] = up[uz];
                 uv[uz] = 0;
-                p3_log("P3U ser=%llu size=%zu txt=%s\n", c3->gser, c3->size, uv);
+                p3_log("P3U sweep=%d ser=%llu size=%zu txt=%s\n", p3_sweep, c3->gser, c3->size, uv);
                 p3_list++;
             }
         }
-        for (c3 = lm2_gc_list; c3 && p3_count < 6; c3 = c3->next) {
-            char* pp; size_t zi; int ok = 1; char pv[24];
+        for (c3 = lm2_gc_list; c3 && p3_count < 4; c3 = c3->next) {
+            char* pp;
             if (c3->mark) continue;
-            if (c3->size < 2 || c3->size > 40) continue;
+            if (c3->size != 7) continue;
             pp = (char*)c3 + sizeof(Lm2GcHdr);
-            if (pp[c3->size - 1] != 0) continue;
-            for (zi = 0; zi + 1 < c3->size; zi++) { unsigned char ch = (unsigned char)pp[zi]; if (ch < 32 || ch > 126) { ok = 0; break; } }
-            if (!ok) continue;
-            for (zi = 0; zi < 20 && zi + 1 < c3->size; zi++) pv[zi] = pp[zi];
-            pv[zi] = 0;
+            if (memcmp(pp, "accept", 7) != 0) continue;
             p3_count++;
             {
                 uintptr_t target = (uintptr_t)pp;
@@ -69,7 +70,7 @@ PROBE = r'''    {
                     if (h3 == c3) continue;
                     for (zz = 0; zz + 8 <= h3->size; zz++) { uintptr_t w; memcpy(&w, hp + zz, 8); if (w == target) { fheap = (int)zz; fhser = h3->gser; fhmark = (int)h3->mark; break; } }
                 } }
-                p3_log("P3 txt=%s ser=%llu size=%zu here=%p lo=%p hi=%p regs=%d stk=%d lowstk=%d glob=%d heap=%d hser=%llu hmark=%d\n", pv, c3->gser, c3->size, (void*)here, (void*)lm2_gc_stack_lo, (void*)lm2_gc_stack_hi, freg, fstk, flow, fglob, fheap, fhser, fhmark);
+                p3_log("P3 ACCEPT sweep=%d ser=%llu here=%p lo=%p hi=%p regs=%d stk=%d lowstk=%d glob=%d heap=%d hser=%llu hmark=%d\n", p3_sweep, c3->gser, (void*)here, (void*)lm2_gc_stack_lo, (void*)lm2_gc_stack_hi, freg, fstk, flow, fglob, fheap, fhser, fhmark);
             }
         }
     }
