@@ -27,15 +27,27 @@ static unsigned long long lm2_gc_ser = 0;
 
 PROBE = r'''    {
         static int p3_count = 0;
+        static int p3_list = 0;
         Lm2GcHdr* c3;
+        for (c3 = lm2_gc_list; c3; c3 = c3->next) {
+            if (c3->mark) continue;
+            if (p3_list < 90) {
+                char* up = (char*)c3 + sizeof(Lm2GcHdr); size_t uz; char uv[20];
+                for (uz = 0; uz < 16 && uz < c3->size; uz++) { unsigned char uc = (unsigned char)up[uz]; uv[uz] = (uc >= 32 && uc < 127) ? (char)uc : '.'; }
+                uv[uz] = 0;
+                p3_log("P3U ser=%llu size=%zu txt=%s\n", c3->gser, c3->size, uv);
+                p3_list++;
+            }
+        }
         for (c3 = lm2_gc_list; c3 && p3_count < 6; c3 = c3->next) {
             char* pp; size_t zi; int ok = 1; char pv[24];
             if (c3->mark) continue;
-            if (c3->size < 2 || c3->size > 24) continue;
+            if (c3->size < 2 || c3->size > 40) continue;
             pp = (char*)c3 + sizeof(Lm2GcHdr);
-            for (zi = 0; zi < c3->size; zi++) { unsigned char ch = (unsigned char)pp[zi]; if (ch < 32 || ch > 126) { ok = 0; break; } }
+            if (pp[c3->size - 1] != 0) continue;
+            for (zi = 0; zi + 1 < c3->size; zi++) { unsigned char ch = (unsigned char)pp[zi]; if (ch < 32 || ch > 126) { ok = 0; break; } }
             if (!ok) continue;
-            for (zi = 0; zi < 20 && zi < c3->size; zi++) pv[zi] = pp[zi];
+            for (zi = 0; zi < 20 && zi + 1 < c3->size; zi++) pv[zi] = pp[zi];
             pv[zi] = 0;
             p3_count++;
             {
