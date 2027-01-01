@@ -54,14 +54,14 @@ PROBE = r'''    {
             {
                 uintptr_t target = (uintptr_t)pp;
                 uintptr_t q; int freg = -1, fstk = -1, flow = -1, fglob = -1, fheap = -1; unsigned long long fhser = 0; int fhmark = 0;
-                size_t zr;
+                size_t ri3, zr;
                 for (zr = 0; zr + 8 <= sizeof(regs); zr++) { uintptr_t w; memcpy(&w, (char*)&regs + zr, 8); if (w == target) { freg = (int)zr; break; } }
                 for (q = ((uintptr_t)here + 7) & ~(uintptr_t)7; q + 8 <= lm2_gc_stack_hi; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { fstk = (int)(q - (uintptr_t)here); break; } }
                 if (lm2_gc_stack_lo && lm2_gc_stack_lo < (uintptr_t)here) {
                     for (q = (lm2_gc_stack_lo + 7) & ~(uintptr_t)7; q + 8 <= (uintptr_t)here; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { flow = (int)((uintptr_t)here - q); break; } }
                 }
-                for (zi = 0; zi < lm2_gc_nroots; zi++) {
-                    uintptr_t rs = (uintptr_t)lm2_gc_roots[zi].start, re = rs + lm2_gc_roots[zi].bytes;
+                for (ri3 = 0; ri3 < lm2_gc_nroots; ri3++) {
+                    uintptr_t rs = (uintptr_t)lm2_gc_roots[ri3].start, re = rs + lm2_gc_roots[ri3].bytes;
                     for (q = (rs + 7) & ~(uintptr_t)7; q + 8 <= re; q += 8) { uintptr_t w; memcpy(&w, (void*)q, 8); if (w == target) { fglob = (int)(q - rs); break; } }
                     if (fglob >= 0) break;
                 }

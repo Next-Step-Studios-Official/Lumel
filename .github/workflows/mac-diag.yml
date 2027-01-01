@@ -23,7 +23,9 @@ jobs:
           (cd learn && LUMEL_ROOT="$ROOT" LUMEL_CC="/tmp/diag/cc_o2.sh" "$ROOT/build/v2/lumel2" build src/main.lml -o /tmp/diag/eng_o2) > /tmp/diag/bo2.log 2>&1 || { tail -5 /tmp/diag/bo2.log; exit 1; }
           rm -f /tmp/lumel_gcprobe.log
           LUMEL_GC_STRESS=1 python3 learn/tools/test_finalize_mac.py --engine /tmp/diag/eng_o2 --install-dir /tmp/diag/run_o2 2>&1 | grep -a "FINALIZE\|ok macOS" | head -3
-          echo "--- P3:"
-          grep -a "^P3" /tmp/lumel_gcprobe.log | head -60 || true
+          echo "--- ACCEPT:"
+          grep -a "^P3 ACCEPT" /tmp/lumel_gcprobe.log | head -10 || true
+          echo "--- SHORT:"
+          grep -a "^P3U" /tmp/lumel_gcprobe.log | head -25 || true
           echo "--- done"
           git checkout -- runtime/v2_gc.h
